@@ -6,24 +6,46 @@ from sys import argv, exit
 from qrcode import QRCode
 from models.notify import Notify
 from models.version import Version
-from sqlite3 import connect
-from os import system
+from os import system, getenv
 from functools import cache
 from datetime import datetime as dt
 from webbrowser import open_new_tab
 
+try:
+    import keyring
+except Exception:
+    keyring = None
+
 qr = QRCode()
 app = QApplication(argv)
+APP_NAME = "Desktop_GQR"
+
+def _kr_get(name):
+    if not keyring:
+        return None
+    try:
+        return keyring.get_password(APP_NAME, name)
+    except Exception:
+        return None
+
+def _kr_set(name, value):
+    if not keyring or not value:
+        return
+    try:
+        keyring.set_password(APP_NAME, name, value)
+    except Exception:
+        pass
+
+def _kr_del(name):
+    if not keyring:
+        return
+    try:
+        keyring.delete_password(APP_NAME, name)
+    except Exception:
+        pass
 
 class GQR:
     def __init__(self):
-        self.conn = connect('src/db/temp.db', check_same_thread=False)
-        self.c = self.conn.cursor()
-        self.c.execute("""CREATE TABLE IF NOT EXISTS "user" (
-        "server" TEXT,
-        "user"	 TEXT,
-        "pwd"	 TEXT)
-        """)
         setup_theme('dark')
         self.win = loadUi('src/ui/main.ui')
         self.callbacks()
@@ -33,7 +55,7 @@ class GQR:
         self.pg = self.win.pg
         self.win.fmPg.hide()
         version = Version().get_version()
-        self.win.credits.setText(f'Desenvolvido por tecnobreve 2024 © - Versão: {version}')
+        self.win.credits.setText(f'Desenvolvido por tecnobreve 2024 ? - Vers?o: {version}')
         self.win.show()
         exit(app.exec_())
     
@@ -56,39 +78,33 @@ class GQR:
 
     # Functions
     def confirmar_dados(self):
-        user = self.win.user.text()
+        """Carrega credenciais do keyring/env (nunca de arquivo local)."""
+        user = self.win.user.text() or getenv('DB_UID') or _kr_get('user') or ''
+        pwd = self.win.pwd.text() or getenv('DB_PWD') or _kr_get('pwd') or ''
+        server = self.win.server.text() or getenv('DB_SERVER') or _kr_get('server') or ''
+        if user: self.win.user.setText(user)
+        if pwd: self.win.pwd.setText(pwd)
+        if server: self.win.server.setText(server)
+        if user or pwd or server:
+            self.win.salvar.setChecked(bool(_kr_get('user') or _kr_get('server')))
+
+    def salvar_credenciais(self):
+        user = self.win.user.text().strip()
         pwd = self.win.pwd.text()
-        server = self.win.server.text()
-        slv = self.win.salvar.isChecked()
-
-        self.c.execute('SELECT * FROM user')
-        dbu = self.c.fetchone()
-        
-        if dbu:
-            self.win.user.setText(dbu[1])
-            self.win.pwd.setText(dbu[2])
-            self.win.server.setText(dbu[0])
-            self.win.salvar.setChecked(True)
-            self.c.execute(f'UPDATE user SET user="{dbu[1]}", pwd="{dbu[2]}", server="{dbu[0]}"')
-            self.conn.commit()
-
-        # if dbu and not slv:
-        #     self.c.execute('DELETE FROM user')
-        #     self.conn.commit()
-
-        elif not dbu and slv:
-            if user and pwd and server:
-                self.c.execute(f'INSERT INTO user(user, pwd, server) VALUES ("{user}","{pwd}","{server}");')
-                self.conn.commit()
+        server = self.win.server.text().strip()
+        if self.win.salvar.isChecked():
+            _kr_set('user', user); _kr_set('pwd', pwd); _kr_set('server', server)
+        else:
+            _kr_del('user'); _kr_del('pwd'); _kr_del('server')
 
     def connect(self):
-        user = self.win.user.text()
+        user = self.win.user.text().strip()
         pwd = self.win.pwd.text()
-        server = self.win.server.text()
+        server = self.win.server.text().strip()
 
         self.win.fmPg.show()
         self.add_value(0)
-        self.confirmar_dados()
+        self.salvar_credenciais()
 
         self.add_value(10)
         res = qr.new_connect_db(user, pwd, server)

@@ -1,4 +1,4 @@
-from pandas import read_sql
+﻿from pandas import read_sql
 from functools import cache
 from PIL import Image, ImageDraw, ImageFont
 from shutil import rmtree
@@ -6,19 +6,27 @@ from segno import make
 from reportlab.pdfgen import canvas
 from os import listdir
 from PyPDF2 import PdfMerger, PdfReader
-from os import mkdir
-from sqlalchemy import create_engine
+from os import mkdir, getenv
+from sqlalchemy import create_engine, text
 from urllib.parse import quote_plus 
 import pyodbc
 
 class QRCode:
-    def new_connect_db(self, uid, pwd, server, database='Vista_Replication_PRD', driver='ODBC Driver 18 for SQL Server'):
+    def new_connect_db(self, uid=None, pwd=None, server=None, database=None, driver=None):
+        uid = uid or getenv('DB_UID')
+        pwd = pwd or getenv('DB_PWD')
+        server = server or getenv('DB_SERVER')
+        database = database or getenv('DB_NAME', 'Vista_Replication_PRD')
+        driver = driver or getenv('DB_DRIVER', 'ODBC Driver 18 for SQL Server')
+        trust = getenv('DB_TRUST_CERT', 'no')
+        if not all([uid, pwd, server, database]):
+            return 'Defina DB_UID, DB_PWD, DB_SERVER e DB_NAME no ambiente'
         self.uid = quote_plus(uid)
         self.pwd = quote_plus(pwd)
         self.server = quote_plus(server)
         self.database = quote_plus(database)
-        driver = quote_plus(driver)
-        url = f'mssql://{self.uid}:{self.pwd}@{self.server}/{self.database}?driver={driver}&&TrustServerCertificate=yes'
+        driver_q = quote_plus(driver)
+        url = f'mssql://{self.uid}:{self.pwd}@{self.server}/{self.database}?driver={driver_q}&TrustServerCertificate={quote_plus(trust)}'
         engine = create_engine(url)
         try:
             self.conn = engine.connect()
@@ -36,13 +44,13 @@ class QRCode:
     @cache
     def get_cr(self, numCR):
         try:
-            cr = read_sql(f"SELECT TOP 1 Descricao FROM ESTRUTURA WHERE HierarquiaDescricao LIKE '%{numCR} -%'", self.conn)
+            cr = read_sql(text("SELECT TOP 1 Descricao FROM ESTRUTURA WHERE HierarquiaDescricao LIKE :q"), self.conn, params={'q': f'%{numCR} -%'})
             for i in cr['Descricao']:
                 return i
         except: return numCR
     @cache
     def definir_cor(self, cr):
-        # Azul claro limpeza, laranja logistica, vermelho manutenção, azul escuro segurança e verde jardinagem
+        # Azul claro limpeza, laranja logistica, vermelho manutenÃ§Ã£o, azul escuro seguranÃ§a e verdeÂ jardinagem
         if ' - POR - ' in cr: return 'src/cores/modeloAzulEscuro.png'
         elif ' - MAV - ' in cr: return 'src/cores/modeloVerde.png'
         elif ' - MAP -' in cr: return 'src/cores/modeloVermelho.png'
@@ -62,18 +70,25 @@ class QRCode:
             case '2 - Grupo de Cliente': nivel = 2
             case '3 - CR': nivel = 3
 
-        if tipos != 'Ambos': cs = f"""SELECT
+        ops_n = {'=': '=', '>=': '>=', '<=': '<=', '>': '>', '<': '<', '<>': '<>', 'Todos': 'Todos'}
+        if op_nivel not in ops_n:
+            raise ValueError('Operador de n?vel inv?lido')
+        nivel_clause = "" if op_nivel == 'Todos' else f"AND Es.Nivel {ops_n[op_nivel]} :nivel"
+        params = {'cr': cr, 'tipo': tipo, 'nivel': nivel}
+
+        if tipos != 'Ambos':
+            cs = f"""SELECT
             Es.QRCode,
             Es.Descricao,
             Es.Id,
             (SELECT Descricao FROM Estrutura Es2 WHERE Es2.Id = Es.EstruturaSuperiorId) as 'Superior'
             FROM Estrutura ES
             INNER JOIN DW_Vista.dbo.DM_ESTRUTURA DE ON DE.ID_Estrutura = ES.Id
-            WHERE DE.Nivel_03 = '{cr}'
-            AND Es.Tipo = '{tipo}'
-            AND Es.Nivel {op_nivel} {nivel}"""
-            
-        else: cs = f"""SELECT
+            WHERE DE.Nivel_03 = :cr
+            AND Es.Tipo = :tipo
+            {nivel_clause}"""
+        else:
+            cs = f"""SELECT
             Es.QRCode,
             Es.Descricao,
             Es.Id,
@@ -81,12 +96,11 @@ class QRCode:
             FROM Estrutura ES
             INNER JOIN DW_Vista.dbo.DM_ESTRUTURA E
             ON E.ID_Estrutura = Es.Id
-            WHERE E.Nivel_03 = '{cr}'
-            AND Es.Tipo IN ('L','A') 
-            AND Es.Nivel {op_nivel} {nivel}"""
+            WHERE E.Nivel_03 = :cr
+            AND Es.Tipo IN ('L','A')
+            {nivel_clause}"""
 
-        dddd = read_sql(cs, self.conn)
-        return dddd
+        return read_sql(text(cs), self.conn, params=params)
 
     def get_link_estrutura(self, id):
         return f'https://inteligenciaoperacional.app.br/report/gpsvista.php?qrcode={id}'
@@ -200,7 +214,5 @@ class QRCode:
         return df['cr']
         
 if __name__ == '__main__':
-    qr = QRCode()
-    conn = qr.new_connect_db('guilherme.breve','REDACTED_DB_PASSWORD198','10.56.6.56')
-    print(conn)
-    print(qr.gerar('60434 - PR - LPG - COND SPAZIO LEOPOLDINA','=', 4, '>=', 'Grupo GPS', 'Locais'))
+    print('Use a interface (main.py) ou defina DB_* no ambiente.')
+
